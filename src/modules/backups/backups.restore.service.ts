@@ -32,6 +32,12 @@ import { runProcess } from './run-process';
 
 const MAX_ENTRIES = 500_000;
 
+// Collections a restore leaves untouched. `sessions` keeps everyone signed in:
+// restoring it would replace live refresh tokens with the ones from when the
+// backup was taken, so the admin doing the restore (and every other user)
+// would be logged out.
+const PRESERVED_COLLECTIONS = ['backups', 'sessions'];
+
 export type RestorePhase =
     'verifying' | 'snapshot' | 'database' | 'files' | 'rollback';
 
@@ -316,7 +322,9 @@ export class BackupRestoreService implements OnModuleInit {
                 `--archive=${path.join(work, MONGO_ARCHIVE)}`,
                 '--drop',
                 `--nsInclude=${db}.*`,
-                `--nsExclude=${db}.backups`,
+                ...PRESERVED_COLLECTIONS.map(
+                    (name) => `--nsExclude=${db}.${name}`,
+                ),
                 ...(db === target
                     ? []
                     : [`--nsFrom=${db}.$col$`, `--nsTo=${target}.$col$`]),
@@ -334,7 +342,7 @@ export class BackupRestoreService implements OnModuleInit {
             .listCollections({}, { nameOnly: true })
             .toArray()) {
             if (
-                item.name === 'backups' ||
+                PRESERVED_COLLECTIONS.includes(item.name) ||
                 item.name.startsWith('system.') ||
                 known.has(item.name)
             ) {

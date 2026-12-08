@@ -152,6 +152,7 @@ if [ -f "${root}/fail-on-$n" ]; then echo "boom mongodb+srv://u:secret@h/db" >&2
         expect(args).toContain('--drop');
         expect(args).toContain('--nsInclude=scribo.*');
         expect(args).toContain('--nsExclude=scribo.backups');
+        expect(args).toContain('--nsExclude=scribo.sessions');
         expect(args).toContain('mongo.archive.gz');
         expect(args).not.toContain("p'w");
         expect(connection.names.sort()).toEqual(['backups', 'posts', 'users']);
