@@ -13,6 +13,11 @@ export class PushSubscription {
     })
     user!: Types.ObjectId;
 
+    // Login session the device subscribed from. Once that session is gone
+    // (logout, revoke, expiry, restore) the subscription stops receiving.
+    @Prop({ type: MongooseSchema.Types.ObjectId, index: true })
+    session?: Types.ObjectId;
+
     @Prop({ required: true, unique: true })
     endpoint!: string;
 
