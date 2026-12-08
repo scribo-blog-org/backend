@@ -33,6 +33,12 @@ export const RateLimits = (...rules: RateLimitRule[]) =>
 
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
+// Local development switch; never honoured in production. Read per call:
+// .env is loaded by ConfigModule after this module is imported.
+const rateLimitsSkipped = () =>
+    process.env.SKIP_RATE_LIMIT === 'true' &&
+    process.env.NODE_ENV !== 'production';
+
 function prune(now: number) {
     if (buckets.size < 2000) return;
     for (const [key, bucket] of buckets) {
@@ -41,6 +47,7 @@ function prune(now: number) {
 }
 
 function consume(key: string, windowMs: number, max: number) {
+    if (rateLimitsSkipped()) return true;
     const now = Date.now();
     prune(now);
     let bucket = buckets.get(key);
@@ -53,6 +60,7 @@ function consume(key: string, windowMs: number, max: number) {
 }
 
 export function tryConsume(key: string, windowMs: number, max: number) {
+    if (rateLimitsSkipped()) return true;
     const now = Date.now();
     prune(now);
     let bucket = buckets.get(key);
