@@ -49,7 +49,12 @@ export class PushController {
         @Body() dto: PushSubscribeDto,
         @Headers('user-agent') userAgent?: string,
     ) {
-        await this.push.subscribe(actor.id, dto, userAgent);
+        await this.push.subscribe(
+            actor.id,
+            dto,
+            userAgent,
+            actor.sessionId ? String(actor.sessionId) : null,
+        );
         return { status: true, message: 'Push subscribed', data: true };
     }
 

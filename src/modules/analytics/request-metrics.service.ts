@@ -41,6 +41,8 @@ type StoredRow = {
     db_ms: number;
     max_ms: number;
     queries?: number;
+    error_count?: number;
+    /** legacy field name, present on rows written before the rename */
     errors?: number;
     client_errors?: number;
     h?: Record<string, number>;
@@ -119,7 +121,7 @@ export class RequestMetricsService implements OnModuleInit, OnModuleDestroy {
                         total_ms: entry.total_ms,
                         db_ms: entry.db_ms,
                         queries: entry.queries,
-                        errors: entry.errors,
+                        error_count: entry.errors,
                         client_errors: entry.client_errors,
                     };
                     entry.histogram.forEach((value, index) => {
@@ -170,7 +172,7 @@ export class RequestMetricsService implements OnModuleInit, OnModuleDestroy {
                 max_ms: row.max_ms,
                 histogram: histogramOf(row),
                 queries: row.queries ?? 0,
-                errors: row.errors ?? 0,
+                errors: (row.error_count ?? 0) + (row.errors ?? 0),
                 client_errors: row.client_errors ?? 0,
             };
 

@@ -6,6 +6,7 @@ import { Model, Types } from 'mongoose';
 import webpush from 'web-push';
 
 import { PushSubscription } from '../../database/schemas/push-subscription.schema';
+import { Session } from '../../database/schemas/session.schema';
 
 export type PushPayload = {
     title: string;
@@ -30,6 +31,8 @@ export class PushService {
     constructor(
         @InjectModel(PushSubscription.name)
         private readonly subscriptions: Model<PushSubscription>,
+        @InjectModel(Session.name)
+        private readonly sessions: Model<Session>,
         config: ConfigService,
         private readonly appLogger: LoggerService,
     ) {
@@ -71,7 +74,11 @@ export class PushService {
         userId: string,
         input: SubscriptionInput,
         userAgent?: string,
+        sessionId?: string | null,
     ) {
+        const hasSession = Boolean(
+            sessionId && Types.ObjectId.isValid(sessionId),
+        );
         await this.subscriptions.findOneAndUpdate(
             { endpoint: input.endpoint },
             {
@@ -80,7 +87,11 @@ export class PushService {
                     p256dh: input.keys.p256dh,
                     auth: input.keys.auth,
                     user_agent: userAgent?.slice(0, 300),
+                    ...(hasSession
+                        ? { session: new Types.ObjectId(sessionId!) }
+                        : {}),
                 },
+                ...(hasSession ? {} : { $unset: { session: '' } }),
             },
             { upsert: true },
         );
@@ -105,9 +116,32 @@ export class PushService {
     async sendToUser(userId: string, payload: PushPayload) {
         if (!this.enabled) return;
 
-        const rows = await this.subscriptions
-            .find({ user: new Types.ObjectId(userId) })
+        const owner = new Types.ObjectId(userId);
+        const liveSessions = await this.sessions
+            .find({
+                $or: [{ user: owner }, { user: userId }],
+                expiresAt: { $gt: new Date() },
+            })
+            .select('_id')
             .lean();
+
+        // Signed out everywhere: nothing may reach this user's devices.
+        if (!liveSessions.length) {
+            await this.subscriptions.deleteMany({ user: owner });
+            return;
+        }
+
+        const liveIds = new Set(liveSessions.map((item) => String(item._id)));
+        const found = await this.subscriptions.find({ user: owner }).lean();
+        const rows = [];
+        for (const row of found) {
+            // Its login session ended (logout, revoke, expiry, restore).
+            if (row.session && !liveIds.has(String(row.session))) {
+                await this.subscriptions.deleteOne({ _id: row._id });
+                continue;
+            }
+            rows.push(row);
+        }
         const body = JSON.stringify(payload);
 
         await Promise.all(
