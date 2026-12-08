@@ -322,7 +322,9 @@ export class BackupRestoreService implements OnModuleInit {
                 `--archive=${path.join(work, MONGO_ARCHIVE)}`,
                 '--drop',
                 `--nsInclude=${db}.*`,
-                ...PRESERVED_COLLECTIONS.map((name) => `--nsExclude=${db}.${name}`),
+                ...PRESERVED_COLLECTIONS.map(
+                    (name) => `--nsExclude=${db}.${name}`,
+                ),
                 ...(db === target
                     ? []
                     : [`--nsFrom=${db}.$col$`, `--nsTo=${target}.$col$`]),
