@@ -30,7 +30,7 @@ export class RequestMetricHour {
     queries!: number;
 
     @Prop({ default: 0 })
-    errors!: number;
+    error_count!: number;
 
     @Prop({ default: 0 })
     client_errors!: number;
