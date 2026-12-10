@@ -15,6 +15,27 @@ export const CHAT_SYSTEM_EVENTS = [
 
 export type ChatSystemEvent = (typeof CHAT_SYSTEM_EVENTS)[number];
 
+export const CHAT_REACTIONS = [
+    '👍',
+    '❤️',
+    '😂',
+    '😮',
+    '😢',
+    '🔥',
+    '👎',
+] as const;
+
+export type ChatReaction = {
+    user_id: Types.ObjectId;
+    emoji: string;
+    created_at: Date;
+};
+
+export type ChatReadMark = {
+    user_id: Types.ObjectId;
+    read_at: Date;
+};
+
 @Schema({ collection: 'chat_messages', timestamps: true })
 export class ChatMessage {
     @Prop({
@@ -46,6 +67,35 @@ export class ChatMessage {
 
     @Prop({ type: Date, default: null })
     edited_at?: Date | null;
+
+    // One reaction per person, as in Telegram.
+    @Prop({
+        type: [
+            {
+                _id: false,
+                user_id: { type: MongooseSchema.Types.ObjectId, ref: 'User' },
+                emoji: String,
+                created_at: Date,
+            },
+        ],
+        default: [],
+    })
+    reactions?: ChatReaction[];
+
+    // When each reader first saw the message. Only loaded for the receipts
+    // view, so message lists stay light.
+    @Prop({
+        type: [
+            {
+                _id: false,
+                user_id: { type: MongooseSchema.Types.ObjectId, ref: 'User' },
+                read_at: Date,
+            },
+        ],
+        default: [],
+        select: false,
+    })
+    read_by?: ChatReadMark[];
 }
 
 export const ChatMessageSchema = SchemaFactory.createForClass(ChatMessage);
