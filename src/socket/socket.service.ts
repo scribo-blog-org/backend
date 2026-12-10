@@ -59,6 +59,17 @@ export class SocketService {
             });
     }
 
+    chatReactions(conversationId: string, payload: unknown): void {
+        void this.socketEvents
+            .chatReactions(conversationId, payload)
+            .catch((error: unknown) => {
+                this.logger.error(
+                    `Failed to send chat reactions to ${conversationId}`,
+                    error instanceof Error ? error.stack : error,
+                );
+            });
+    }
+
     chatUnread(userId: string, unread: number): void {
         void this.socketEvents
             .chatUnread(userId, unread)
