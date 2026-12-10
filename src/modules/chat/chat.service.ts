@@ -1185,7 +1185,10 @@ export class ChatService {
             .find(filter)
             .sort({ _id: -1 })
             .limit(limit)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean[]>();
 
         const replyIds = rows
@@ -1289,7 +1292,10 @@ export class ChatService {
 
         const populated = await this.messages
             .findById(created._id)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         await this.conversations.findByIdAndUpdate(conversation._id, {
@@ -1426,7 +1432,10 @@ export class ChatService {
 
         const updated = await this.messages
             .findById(messageId)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         if (!updated) {
@@ -1533,7 +1542,10 @@ export class ChatService {
 
         const updated = await this.messages
             .find({ _id: { $in: objectIds } })
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean[]>();
 
         const payloads = [];
@@ -1627,7 +1639,10 @@ export class ChatService {
 
         const updated = await this.messages
             .findById(messageId)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         if (!updated) {
