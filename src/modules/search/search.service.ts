@@ -6,6 +6,7 @@ import { PostComment } from '../../database/schemas/post-comment.schema';
 import { User } from '../../database/schemas/user.schema';
 import { UsersService } from '../users/users.service';
 import { SearchQueryLog } from '../../database/schemas/search-query.schema';
+import { RecentSearch } from '../../database/schemas/recent-search.schema';
 import { legacyMedia, type MediaItem } from '../posts/media';
 import { postExcerpt } from '../posts/post-html';
 
@@ -14,6 +15,11 @@ const CANDIDATE_LIMIT = 40;
 const MIN_QUERY = 2;
 const SNIPPET = 140;
 const SEARCH_DEDUPE_MS = 8000;
+const RECENT_LIMIT = 10;
+const POPULAR_TAGS_LIMIT = 8;
+const POPULAR_TAGS_SCAN = 400;
+const POPULAR_TAGS_TTL_MS = 5 * 60_000;
+const SUGGESTED_PEOPLE_LIMIT = 5;
 
 function escapeRegex(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -84,8 +90,163 @@ export class SearchService {
         @InjectModel(User.name) private readonly users: Model<User>,
         @InjectModel(SearchQueryLog.name)
         private readonly searchLogs: Model<SearchQueryLog>,
+        @InjectModel(RecentSearch.name)
+        private readonly recentSearches: Model<RecentSearch>,
         private readonly usersService: UsersService,
     ) {}
+
+    private popularTagsCache: {
+        at: number;
+        tags: Array<{ tag: string; count: number }>;
+    } | null = null;
+
+    /** Popular hashtags and people to follow, for empty search and sidebars. */
+    async discover(viewerId?: string) {
+        const [tags, people] = await Promise.all([
+            this.popularTags(),
+            this.suggestedPeople(viewerId),
+        ]);
+
+        return { tags, people };
+    }
+
+    private async popularTags() {
+        const cached = this.popularTagsCache;
+
+        if (cached && Date.now() - cached.at < POPULAR_TAGS_TTL_MS) {
+            return cached.tags;
+        }
+
+        const docs = await this.posts
+            .find({ content_text: { $regex: '#' } })
+            .sort({ created_date: -1 })
+            .select('content_text')
+            .limit(POPULAR_TAGS_SCAN)
+            .lean();
+
+        const counts = new Map<string, number>();
+
+        for (const doc of docs) {
+            const seen = new Set(extractHashtags(doc.content_text || ''));
+
+            for (const tag of seen) {
+                counts.set(tag, (counts.get(tag) || 0) + 1);
+            }
+        }
+
+        const tags = [...counts.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'))
+            .slice(0, POPULAR_TAGS_LIMIT)
+            .map(([tag, count]) => ({ tag, count }));
+
+        this.popularTagsCache = { at: Date.now(), tags };
+
+        return tags;
+    }
+
+    private async suggestedPeople(viewerId?: string) {
+        const exclude: Types.ObjectId[] = [];
+
+        if (viewerId && Types.ObjectId.isValid(viewerId)) {
+            const viewer = await this.users
+                .findById(viewerId)
+                .select('follows')
+                .lean<{ follows?: Types.ObjectId[] }>();
+
+            exclude.push(
+                new Types.ObjectId(viewerId),
+                ...(viewer?.follows || []),
+            );
+        }
+
+        return this.users.aggregate<{
+            _id: Types.ObjectId;
+            nick_name: string;
+            avatar?: string;
+            is_verified?: boolean;
+            description?: string;
+            followers_count: number;
+        }>([
+            { $match: { _id: { $nin: exclude } } },
+            {
+                $project: {
+                    nick_name: 1,
+                    avatar: 1,
+                    is_verified: 1,
+                    description: 1,
+                    followers_count: {
+                        $size: { $ifNull: ['$followers', []] },
+                    },
+                },
+            },
+            { $sort: { followers_count: -1, is_verified: -1, _id: 1 } },
+            { $limit: SUGGESTED_PEOPLE_LIMIT },
+        ]);
+    }
+
+    async recent(userId: string) {
+        const docs = await this.recentSearches
+            .find({ user: new Types.ObjectId(userId) })
+            .sort({ updated_at: -1 })
+            .limit(RECENT_LIMIT)
+            .select('query updated_at')
+            .lean();
+
+        return docs.map((doc) => ({
+            query: doc.query,
+            updated_at: doc.updated_at,
+        }));
+    }
+
+    async rememberSearch(userId: string, raw: string) {
+        const query = String(raw || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .slice(0, 80);
+
+        if (query.length < MIN_QUERY) {
+            return this.recent(userId);
+        }
+
+        const user = new Types.ObjectId(userId);
+
+        await this.recentSearches.updateOne(
+            { user, key: query.toLowerCase() },
+            { $set: { query, updated_at: new Date() } },
+            { upsert: true },
+        );
+
+        const stale = await this.recentSearches
+            .find({ user })
+            .sort({ updated_at: -1 })
+            .skip(RECENT_LIMIT)
+            .select('_id')
+            .lean();
+
+        if (stale.length) {
+            await this.recentSearches.deleteMany({
+                _id: { $in: stale.map((doc) => doc._id) },
+            });
+        }
+
+        return this.recent(userId);
+    }
+
+    async forgetSearch(userId: string, raw?: string) {
+        const user = new Types.ObjectId(userId);
+        const key = String(raw || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .toLowerCase();
+
+        if (key) {
+            await this.recentSearches.deleteOne({ user, key });
+        } else {
+            await this.recentSearches.deleteMany({ user });
+        }
+
+        return this.recent(userId);
+    }
 
     async suggestHashtags(raw?: string) {
         const needle = normalizeQuery(String(raw || ''));

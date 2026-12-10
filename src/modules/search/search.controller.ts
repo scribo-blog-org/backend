@@ -1,10 +1,20 @@
-import { Controller, Get, Query, Req } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+    Body,
+    Controller,
+    Delete,
+    Get,
+    Post,
+    Query,
+    Req,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { Public } from '../../authz/decorators/public.decorator';
+import { OptionalAuth, Public } from '../../authz/decorators/public.decorator';
+import { CurrentUser } from '../../authz/decorators/current-user.decorator';
+import type { Actor } from '../../authz/policy';
 import { RateLimits } from '../../http/rate-limit.guard';
 import { clientIp } from '../../visitor/geo';
-import { SearchQueryDto } from './dto/search.dto';
+import { RememberSearchDto, SearchQueryDto } from './dto/search.dto';
 import { SearchService } from './search.service';
 
 @ApiTags('search')
@@ -19,6 +29,47 @@ export class SearchController {
     async hashtags(@Query() dto: SearchQueryDto) {
         const data = await this.search.suggestHashtags(dto.q);
         return { status: true, message: 'Hashtag suggestions', data };
+    }
+
+    @OptionalAuth()
+    @Get('discover')
+    @RateLimits({ name: 'search-discover', windowMs: 60_000, max: 60 })
+    @ApiOperation({
+        summary: 'Popular hashtags and people to follow',
+    })
+    async discover(@CurrentUser() actor: Actor | undefined) {
+        const data = await this.search.discover(actor?.id);
+        return { status: true, message: 'Discover', data };
+    }
+
+    @ApiBearerAuth()
+    @Get('recent')
+    @ApiOperation({ summary: 'Recent searches of the current user' })
+    async recent(@CurrentUser() actor: Actor) {
+        const data = await this.search.recent(actor.id);
+        return { status: true, message: 'Recent searches', data };
+    }
+
+    @ApiBearerAuth()
+    @Post('recent')
+    @RateLimits({ name: 'search-recent', windowMs: 60_000, max: 60 })
+    @ApiOperation({ summary: 'Remember a search query' })
+    async remember(
+        @CurrentUser() actor: Actor,
+        @Body() dto: RememberSearchDto,
+    ) {
+        const data = await this.search.rememberSearch(actor.id, dto.q);
+        return { status: true, message: 'Recent searches', data };
+    }
+
+    @ApiBearerAuth()
+    @Delete('recent')
+    @ApiOperation({
+        summary: 'Forget one recent search (?q=) or all of them',
+    })
+    async forget(@CurrentUser() actor: Actor, @Query() dto: SearchQueryDto) {
+        const data = await this.search.forgetSearch(actor.id, dto.q);
+        return { status: true, message: 'Recent searches', data };
     }
 
     @Public()

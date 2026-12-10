@@ -170,6 +170,7 @@ export class UsersService implements OnModuleInit {
         limit?: number;
         search?: string;
         sort?: string;
+        order?: string;
         roles?: string;
     }) {
         const { page, limit, skip } = parsePagination(params, 20);
@@ -194,7 +195,13 @@ export class UsersService implements OnModuleInit {
         }
 
         const sortField =
-            params.sort === 'registered' ? 'created_date' : 'last_activity_at';
+            params.sort === 'registered'
+                ? 'created_date'
+                : params.sort === 'name'
+                  ? 'nick_name'
+                  : 'last_activity_at';
+        const defaultOrder = params.sort === 'name' ? 'asc' : 'desc';
+        const direction = (params.order ?? defaultOrder) === 'asc' ? 1 : -1;
         const day = 24 * 60 * 60 * 1000;
         const now = Date.now();
 
@@ -203,7 +210,14 @@ export class UsersService implements OnModuleInit {
                 this.users
                     .find(query)
                     .select('-password -notifications -saved_posts')
-                    .sort({ [sortField]: -1, _id: -1 })
+                    .sort({ [sortField]: direction, _id: direction })
+                    // Case-insensitive only for names; dates keep the default
+                    // collation so their indexes still apply.
+                    .collation(
+                        params.sort === 'name'
+                            ? { locale: 'en', strength: 2 }
+                            : { locale: 'simple' },
+                    )
                     .skip(skip)
                     .limit(limit)
                     .lean<UserLean[]>(),
