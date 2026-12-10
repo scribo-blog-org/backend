@@ -561,6 +561,10 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
 
         const period = this.resolvePeriod(query);
         const window = this.hourWindow(period);
+        const prevWindow = {
+            first: this.hourKey(period.prevFrom),
+            last: this.hourKey(new Date(period.prevTo.getTime() - 1)),
+        };
         const inPeriod = {
             created_date: { $gte: period.from, $lt: period.to },
         };
@@ -571,6 +575,7 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
             before,
             places,
             uniqueUsers,
+            uniqueUsersBefore,
             timings,
             totals,
             topPosts,
@@ -583,6 +588,7 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
             this.activityBetween(period.prevFrom, period.prevTo),
             this.placeActivity(window.first, window.last),
             this.uniqueSignedIn(window.first, window.last),
+            this.uniqueSignedIn(prevWindow.first, prevWindow.last),
             this.requestMetrics.summary(
                 window.first,
                 period.granularity === 'hour' ? 13 : 10,
@@ -623,6 +629,7 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
                     ? traffic.signed_in / totalVisits
                     : 0,
                 unique_signed_in: uniqueUsers,
+                unique_signed_in_prev: uniqueUsersBefore,
                 series: traffic.series,
             },
             people: {

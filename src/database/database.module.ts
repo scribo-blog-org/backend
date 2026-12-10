@@ -43,6 +43,10 @@ import {
 import { ChatMessage, ChatMessageSchema } from './schemas/chat-message.schema';
 import { Backup, BackupSchema } from './schemas/backup.schema';
 import {
+    RecentSearch,
+    RecentSearchSchema,
+} from './schemas/recent-search.schema';
+import {
     PushSubscription,
     PushSubscriptionSchema,
 } from './schemas/push-subscription.schema';
@@ -92,6 +96,7 @@ import {
                 schema: RequestMetricHourSchema,
             },
             { name: SearchQueryLog.name, schema: SearchQueryLogSchema },
+            { name: RecentSearch.name, schema: RecentSearchSchema },
             { name: Conversation.name, schema: ConversationSchema },
             { name: ChatMessage.name, schema: ChatMessageSchema },
             { name: Backup.name, schema: BackupSchema },

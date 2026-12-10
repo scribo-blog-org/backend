@@ -121,8 +121,13 @@ export class AdminListUsersQueryDto extends PaginationQueryDto {
     @ApiPropertyOptional()
     @IsOptional()
     @IsString()
-    @IsIn(['activity', 'registered'])
+    @IsIn(['activity', 'registered', 'name'])
     sort?: string;
+
+    @ApiPropertyOptional({ description: 'Defaults to desc (asc for name)' })
+    @IsOptional()
+    @IsIn(['asc', 'desc'])
+    order?: string;
 
     @ApiPropertyOptional({
         description: 'Comma separated roles, or "staff" for everyone but users',

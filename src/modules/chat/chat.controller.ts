@@ -6,6 +6,7 @@ import {
     Param,
     Patch,
     Post,
+    Put,
     Query,
     UploadedFile,
     UseInterceptors,
@@ -22,6 +23,7 @@ import {
     CreateGroupDto,
     DeleteMessagesDto,
     EditMessageDto,
+    ReactMessageDto,
     ListMessagesQueryDto,
     SendMessageDto,
     UpdateGroupMemberRoleDto,
@@ -173,6 +175,29 @@ export class ChatController {
     async markRead(@Param('id') id: string, @CurrentUser() actor: Actor) {
         const data = await this.chat.markRead(id, actor);
         return { status: true, message: 'Conversation marked as read', data };
+    }
+
+    @Put('messages/:id/reaction')
+    async reactToMessage(
+        @Param('id') id: string,
+        @Body() dto: ReactMessageDto,
+        @CurrentUser() actor: Actor,
+    ) {
+        const data = await this.chat.reactToMessage(
+            id,
+            actor,
+            dto.emoji ?? null,
+        );
+        return { status: true, message: 'Reaction saved', data };
+    }
+
+    @Get('messages/:id/receipts')
+    async messageReceipts(
+        @Param('id') id: string,
+        @CurrentUser() actor: Actor,
+    ) {
+        const data = await this.chat.messageReceipts(id, actor);
+        return { status: true, message: 'Receipts fetched', data };
     }
 
     @Post('messages/bulk-delete')

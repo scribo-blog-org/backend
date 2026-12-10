@@ -14,6 +14,8 @@ import { MailService } from '../../infra/mail.service';
 import { LoggerService } from '../../infra/logger.service';
 import {
     ChatMessage,
+    type ChatReaction,
+    type ChatReadMark,
     type ChatSystemEvent,
 } from '../../database/schemas/chat-message.schema';
 import {
@@ -49,6 +51,8 @@ type MessageLean = {
     system_event?: ChatSystemEvent | null;
     deleted_at?: Date | null;
     edited_at?: Date | null;
+    reactions?: ChatReaction[];
+    read_by?: ChatReadMark[];
     createdAt?: Date;
     created_at?: Date;
 };
@@ -238,6 +242,141 @@ export class ChatService {
             edited_at: message.edited_at || null,
             created_at: createdAt,
             is_own: !systemEvent && String(sender?._id) === actor.id,
+            reactions: this.serializeReactions(message.reactions),
+        };
+    }
+
+    private serializeReactions(reactions?: ChatReaction[]) {
+        return (reactions || []).map((reaction) => ({
+            user_id: String(reaction.user_id),
+            emoji: reaction.emoji,
+            created_at: reaction.created_at,
+        }));
+    }
+
+    private async getMessageForActor(messageId: string, actor: Actor) {
+        const message = await this.messages
+            .findById(this.assertObjectId(messageId))
+            .select('+read_by')
+            .lean<MessageLean>();
+        if (!message || message.deleted_at || message.system_event) {
+            throw new NotFoundException('Message not found');
+        }
+        const conversation = await this.getConversationForActor(
+            String(message.conversation_id),
+            actor,
+        );
+        return { message, conversation };
+    }
+
+    async reactToMessage(
+        messageId: string,
+        actor: Actor,
+        emoji: string | null,
+    ) {
+        const { message, conversation } = await this.getMessageForActor(
+            messageId,
+            actor,
+        );
+        const userId = this.assertObjectId(actor.id);
+        const rest = (message.reactions || []).filter(
+            (reaction) => String(reaction.user_id) !== actor.id,
+        );
+        const reactions = emoji
+            ? [...rest, { user_id: userId, emoji, created_at: new Date() }]
+            : rest;
+
+        await this.messages.updateOne(
+            { _id: message._id },
+            { $set: { reactions } },
+        );
+
+        const payload = {
+            message_id: String(message._id),
+            reactions: this.serializeReactions(reactions),
+        };
+        this.socketService.chatReactions(String(conversation._id), payload);
+        return payload;
+    }
+
+    // Who has read the message (only its author may ask) and who reacted.
+    async messageReceipts(messageId: string, actor: Actor) {
+        const { message, conversation } = await this.getMessageForActor(
+            messageId,
+            actor,
+        );
+        const senderId = String(
+            (message.sender_id as UserLean)?._id ?? message.sender_id,
+        );
+        const createdAt = new Date(this.messageDate(message));
+        const marks = new Map(
+            (message.read_by || []).map((mark: ChatReadMark) => [
+                String(mark.user_id),
+                mark.read_at,
+            ]),
+        );
+
+        const reads =
+            senderId === actor.id
+                ? this.participantIds(conversation)
+                      .filter((id) => id !== senderId)
+                      .map((id) => {
+                          const lastRead = conversation.last_read_at?.[id];
+                          // Messages read before read marks existed fall back
+                          // to the reader's last visit.
+                          const readAt =
+                              marks.get(id) ||
+                              (lastRead && new Date(lastRead) >= createdAt
+                                  ? lastRead
+                                  : null);
+                          return readAt
+                              ? { user_id: id, read_at: readAt }
+                              : null;
+                      })
+                      .filter(Boolean)
+                : [];
+        const reactions = this.serializeReactions(message.reactions);
+
+        const userIds = [
+            ...new Set([
+                ...reads.map((read) => read!.user_id),
+                ...reactions.map((reaction) => reaction.user_id),
+            ]),
+        ];
+        const users = await this.users
+            .find({
+                _id: { $in: userIds.map((id) => this.assertObjectId(id)) },
+            })
+            .select('_id nick_name avatar')
+            .lean<UserLean[]>();
+        const userMap = new Map(
+            users.map((user) => [String(user._id), this.serializeUser(user)]),
+        );
+
+        return {
+            reads: reads
+                .map((read) => ({
+                    user: userMap.get(read!.user_id) || { _id: read!.user_id },
+                    read_at: read!.read_at,
+                }))
+                .sort(
+                    (a, b) =>
+                        new Date(b.read_at).getTime() -
+                        new Date(a.read_at).getTime(),
+                ),
+            reactions: reactions
+                .map((reaction) => ({
+                    user: userMap.get(reaction.user_id) || {
+                        _id: reaction.user_id,
+                    },
+                    emoji: reaction.emoji,
+                    created_at: reaction.created_at,
+                }))
+                .sort(
+                    (a, b) =>
+                        new Date(b.created_at).getTime() -
+                        new Date(a.created_at).getTime(),
+                ),
         };
     }
 
@@ -1185,7 +1324,10 @@ export class ChatService {
             .find(filter)
             .sort({ _id: -1 })
             .limit(limit)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean[]>();
 
         const replyIds = rows
@@ -1289,7 +1431,10 @@ export class ChatService {
 
         const populated = await this.messages
             .findById(created._id)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         await this.conversations.findByIdAndUpdate(conversation._id, {
@@ -1426,7 +1571,10 @@ export class ChatService {
 
         const updated = await this.messages
             .findById(messageId)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         if (!updated) {
@@ -1533,7 +1681,10 @@ export class ChatService {
 
         const updated = await this.messages
             .find({ _id: { $in: objectIds } })
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean[]>();
 
         const payloads = [];
@@ -1627,7 +1778,10 @@ export class ChatService {
 
         const updated = await this.messages
             .findById(messageId)
-            .populate('sender_id', '_id nick_name avatar')
+            .populate(
+                'sender_id',
+                '_id nick_name avatar is_last_activity_public',
+            )
             .lean<MessageLean>();
 
         if (!updated) {
@@ -1666,6 +1820,7 @@ export class ChatService {
             actor,
         );
         const now = new Date();
+        const previousRead = conversation.last_read_at?.[actor.id];
         const lastRead = {
             ...(conversation.last_read_at || {}),
             [actor.id]: now,
@@ -1674,6 +1829,22 @@ export class ChatService {
         await this.conversations.findByIdAndUpdate(conversation._id, {
             $set: { last_read_at: lastRead },
         });
+
+        // Stamp the messages seen for the first time on this visit.
+        const reader = this.assertObjectId(actor.id);
+        await this.messages.updateMany(
+            {
+                conversation_id: conversation._id,
+                sender_id: { $ne: reader },
+                system_event: null,
+                'read_by.user_id': { $ne: reader },
+                createdAt: {
+                    $lte: now,
+                    ...(previousRead ? { $gt: new Date(previousRead) } : {}),
+                },
+            },
+            { $push: { read_by: { user_id: reader, read_at: now } } },
+        );
 
         this.socketService.chatRead(
             String(conversation._id),

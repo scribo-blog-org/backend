@@ -11,6 +11,7 @@ import {
     MinLength,
 } from 'class-validator';
 import { FIELD_LIMITS } from '../../../validation/field-limits';
+import { CHAT_REACTIONS } from '../../../database/schemas/chat-message.schema';
 
 export class CreateConversationDto {
     @ApiProperty()
@@ -37,6 +38,17 @@ export class EditMessageDto {
     @MinLength(FIELD_LIMITS.chatMessage.min)
     @MaxLength(FIELD_LIMITS.chatMessage.max)
     text!: string;
+}
+
+export class ReactMessageDto {
+    @ApiPropertyOptional({
+        enum: CHAT_REACTIONS,
+        nullable: true,
+        description: 'Omit or null to remove your reaction',
+    })
+    @IsOptional()
+    @IsIn(CHAT_REACTIONS)
+    emoji?: string | null;
 }
 
 export class DeleteMessagesDto {

@@ -62,6 +62,17 @@ export class SocketEvents {
         );
     }
 
+    async chatReactions(
+        conversationId: string,
+        payload: unknown,
+    ): Promise<void> {
+        await this.broadcast(
+            this.chatRoom(conversationId),
+            'chat:reactions',
+            payload,
+        );
+    }
+
     async chatUnread(userId: string, unread: number): Promise<void> {
         await this.broadcast(`user:${userId}`, 'chat:unread', { unread });
     }
