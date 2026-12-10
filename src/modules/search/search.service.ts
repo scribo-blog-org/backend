@@ -164,6 +164,7 @@ export class SearchService {
             nick_name: string;
             avatar?: string;
             is_verified?: boolean;
+            is_last_activity_public?: boolean;
             description?: string;
             followers_count: number;
         }>([
@@ -173,6 +174,7 @@ export class SearchService {
                     nick_name: 1,
                     avatar: 1,
                     is_verified: 1,
+                    is_last_activity_public: 1,
                     description: 1,
                     followers_count: {
                         $size: { $ifNull: ['$followers', []] },
@@ -352,7 +354,9 @@ export class SearchService {
                 .lean(),
             this.users
                 .find(userMatch)
-                .select('_id nick_name avatar is_verified description')
+                .select(
+                    '_id nick_name avatar is_verified description is_last_activity_public',
+                )
                 .limit(CANDIDATE_LIMIT)
                 .lean(),
         ]);

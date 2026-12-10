@@ -58,7 +58,9 @@ export class NotificationsFeedService {
         const [actors, posts, comments] = await Promise.all([
             this.users
                 .find({ _id: { $in: idsOf(items.map((item) => item.user)) } })
-                .select('_id nick_name avatar is_verified')
+                .select(
+                    '_id nick_name avatar is_verified is_last_activity_public',
+                )
                 .lean(),
             this.posts
                 .find({ _id: { $in: idsOf(items.map((item) => item.post)) } })

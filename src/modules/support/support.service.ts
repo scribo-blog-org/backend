@@ -179,6 +179,8 @@ export class SupportService {
                               _id: admin._id,
                               nick_name: admin.nick_name,
                               avatar: admin.avatar,
+                              is_last_activity_public:
+                                  admin.is_last_activity_public,
                           }
                         : null,
             };
@@ -199,6 +201,8 @@ export class SupportService {
                       nick_name: requester.nick_name,
                       avatar: requester.avatar,
                       is_verified: requester.is_verified,
+                      is_last_activity_public:
+                          requester.is_last_activity_public,
                   }
                 : null,
             closed: this.isClosedTicket(item),

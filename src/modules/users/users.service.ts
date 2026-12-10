@@ -514,7 +514,7 @@ export class UsersService implements OnModuleInit {
         }
         return this.users
             .find({ _id: { $in: objectIds } })
-            .select('_id nick_name avatar is_verified')
+            .select('_id nick_name avatar is_verified is_last_activity_public')
             .lean();
     }
 
