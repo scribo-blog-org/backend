@@ -24,10 +24,15 @@ export class EmailCodesService {
     ) {}
 
     get(email: string, purpose?: string) {
-        return this.codes.findOne(emailFilter(email, purpose)).lean();
+        return this.codes
+            .findOne(emailFilter(email, purpose))
+            .sort({ createdAt: -1 })
+            .lean();
     }
 
+    // A new code replaces the earlier ones: only the latest email is valid.
     async createRegisterCode(email: string, code: string) {
+        await this.codes.deleteMany(emailFilter(email));
         const created = await this.codes.create({
             email,
             purpose: 'register',
