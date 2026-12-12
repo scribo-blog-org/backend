@@ -10,6 +10,8 @@ import type { Actor } from '../../authz/policy';
 import { FilesService } from '../../files/files.service';
 import { fieldError } from '../../http/http-errors';
 import { comparePassword, setPasswordHash } from '../auth/password';
+import { passwordChangedEmail } from '../auth/auth-emails';
+import { rlog } from '../../infra/rlog';
 import { UsersService } from '../users/users.service';
 import { MailService } from '../../infra/mail.service';
 import { LoggerService } from '../../infra/logger.service';
@@ -220,6 +222,30 @@ export class ProfileService {
         await this.users.updateById(actor.id, {
             password: setPasswordHash(input.newPassword),
         });
-        await this.logger.action('password_change', actor);
+        // Every other device signs in again; the one that changed it stays.
+        await this.users.deleteSessions(actor.id, {
+            keepSessionId: actor.sessionId,
+        });
+        await this.logger.action('password_change', actor, {
+            sessions_closed: true,
+        });
+        if (user.email) {
+            const origin = this.config.get<string>('FRONTEND_ORIGIN');
+            const settingsUrl = origin
+                ? `${String(origin).replace(/\/$/, '')}/settings?tab=sessions`
+                : '';
+            try {
+                await this.mail.sendEmail({
+                    to: user.email,
+                    subject: 'Your Scribo password was changed',
+                    html: passwordChangedEmail({
+                        nickName: user.nick_name,
+                        settingsUrl,
+                    }),
+                });
+            } catch (error) {
+                rlog.error('Failed to send password change email', { error });
+            }
+        }
     }
 }
