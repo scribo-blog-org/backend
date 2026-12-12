@@ -488,9 +488,16 @@ export class UsersService implements OnModuleInit {
         return this.sanitize(user, options);
     }
 
-    async deleteSessions(userId: string) {
+    async deleteSessions(
+        userId: string,
+        options?: { keepSessionId?: string | null },
+    ) {
+        const keep = options?.keepSessionId;
         await this.sessions.deleteMany({
             $or: [{ user: userId }, { user: new Types.ObjectId(userId) }],
+            ...(keep && Types.ObjectId.isValid(keep)
+                ? { _id: { $ne: new Types.ObjectId(keep) } }
+                : {}),
         });
     }
 
