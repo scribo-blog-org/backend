@@ -24,3 +24,5 @@ export class EmailVerificationCode {
 export const EmailVerificationCodeSchema = SchemaFactory.createForClass(
     EmailVerificationCode,
 );
+// One live code per email and purpose: a new code overwrites the old one.
+EmailVerificationCodeSchema.index({ email: 1, purpose: 1 }, { unique: true });
