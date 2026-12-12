@@ -24,20 +24,18 @@ export class MailService {
         to,
         subject,
         html,
-        code,
     }: {
         to: string;
         subject: string;
-        html?: string;
-        code?: string;
+        /** A full email from emailLayout (infra/email-layout). */
+        html: string;
     }) {
-        const htmlContent = html || `<p>Your code: <b>${code}</b></p>`;
         try {
             return await this.transporter.sendMail({
                 from: '"Scribo Blog" <scribo.blog.dev@gmail.com>',
                 to,
                 subject,
-                html: htmlContent,
+                html,
             });
         } catch (error) {
             void this.logger.externalFailed('mail', error);

@@ -2,7 +2,6 @@ import {
     HttpStatus,
     Injectable,
     InternalServerErrorException,
-    UnauthorizedException,
 } from '@nestjs/common';
 import { MailService } from '../../infra/mail.service';
 import { FilesService } from '../../files/files.service';
@@ -10,7 +9,12 @@ import { DEFAULT_ROLE } from '../../authz/roles';
 import { LoggerService } from '../../infra/logger.service';
 import { fieldError } from '../../http/http-errors';
 import { UsersService } from '../users/users.service';
-import { EmailCodesService } from './email-codes.service';
+import {
+    EmailCodesService,
+    normalizeEmail,
+    REGISTER_PURPOSE,
+} from './email-codes.service';
+import { signUpCodeEmail } from './auth-emails';
 import { setPasswordHash } from './password';
 import { AuthService } from './auth.service';
 
@@ -26,7 +30,7 @@ export class RegisterService {
     ) {}
 
     async requestVerificationCode(userEmail: string) {
-        const normalized = userEmail.toLowerCase();
+        const normalized = normalizeEmail(userEmail);
         const user = await this.users.getByQuery({ email: normalized });
         if (user) {
             throw fieldError(
@@ -37,37 +41,17 @@ export class RegisterService {
             );
         }
 
-        const code = Math.floor(100000 + Math.random() * 900000).toString();
-        await this.mail.sendEmail({
-            to: userEmail,
-            subject: 'Your verification code',
-            code,
-        });
-        const result = await this.codes.createRegisterCode(userEmail, code);
-        if (!result) {
-            throw new InternalServerErrorException(
-                'Failed to create verification code!',
-            );
-        }
-        return result;
+        return this.codes.issue(normalized, REGISTER_PURPOSE, (code) =>
+            this.mail.sendEmail({
+                to: normalized,
+                subject: `${code} is your Scribo verification code`,
+                html: signUpCodeEmail(code),
+            }),
+        );
     }
 
     async confirmEmailCode(userEmail: string, emailCode: string) {
-        const record = await this.codes.get(userEmail);
-        if (!record) {
-            throw fieldError(
-                'userEmail',
-                'No pending confirmation found for this email address. Please request a new code!',
-                userEmail,
-            );
-        }
-        if (record.code !== emailCode) {
-            throw fieldError(
-                'emailCode',
-                'Invalid verification code!',
-                emailCode,
-            );
-        }
+        await this.codes.verify(userEmail, REGISTER_PURPOSE, emailCode);
         return true;
     }
 
@@ -144,15 +128,9 @@ export class RegisterService {
         userEmail: string;
         emailCode: string;
     }) {
-        const ok = await this.confirmEmailCode(
-            input.userEmail,
-            input.emailCode,
-        );
-        if (!ok) {
-            throw new UnauthorizedException('Invalid email or code');
-        }
+        await this.confirmEmailCode(input.userEmail, input.emailCode);
         const user = await this.register(input);
-        await this.codes.delete(input.userEmail);
+        await this.codes.delete(input.userEmail, REGISTER_PURPOSE);
         return user;
     }
 

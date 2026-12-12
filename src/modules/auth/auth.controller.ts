@@ -66,13 +66,31 @@ export class AuthController {
     }
 
     @Public()
+    @RateLimits(
+        { name: 'verification-email-ip', windowMs: 15 * 60 * 1000, max: 8 },
+        {
+            name: 'verification-email-email',
+            windowMs: 15 * 60 * 1000,
+            max: 3,
+            by: 'email',
+        },
+    )
     @Post('verification/email')
     async verificationEmail(@Body() dto: VerificationEmailDto) {
-        await this.register.requestVerificationCode(dto.userEmail);
-        return { status: true, message: 'Verification code sent', data: true };
+        const data = await this.register.requestVerificationCode(dto.userEmail);
+        return { status: true, message: 'Verification code sent', data };
     }
 
     @Public()
+    @RateLimits(
+        { name: 'verification-confirm-ip', windowMs: 15 * 60 * 1000, max: 20 },
+        {
+            name: 'verification-confirm-email',
+            windowMs: 15 * 60 * 1000,
+            max: 8,
+            by: 'email',
+        },
+    )
     @Post('verification/email/confirm')
     async verificationEmailConfirm(@Body() dto: VerificationEmailConfirmDto) {
         await this.register.confirmEmailCode(dto.userEmail, dto.emailCode);
@@ -86,9 +104,11 @@ export class AuthController {
     @UseInterceptors(imageFileInterceptor('userAvatar'))
     async registerEmail(
         @Body() body: RegisterEmailDto,
+        @Req() req: Request,
+        @Res({ passthrough: true }) res: Response,
         @UploadedFile() avatar?: Express.Multer.File,
     ) {
-        const data = await this.register.registerByEmail({
+        const user = await this.register.registerByEmail({
             userNickName: body.userNickName,
             userDescription: body.userDescription,
             userPassword: body.userPassword,
@@ -96,6 +116,7 @@ export class AuthController {
             userEmail: body.userEmail,
             emailCode: body.emailCode,
         });
+        const data = await this.signInAfterRegister(user, req, res);
         return { status: true, message: 'Register by email successful', data };
     }
 
@@ -106,16 +127,31 @@ export class AuthController {
     @UseInterceptors(imageFileInterceptor('userAvatar'))
     async registerGoogle(
         @Body() body: RegisterGoogleDto,
+        @Req() req: Request,
+        @Res({ passthrough: true }) res: Response,
         @UploadedFile() avatar?: Express.Multer.File,
     ) {
-        const data = await this.register.registerByGoogle({
+        const user = await this.register.registerByGoogle({
             userNickName: body.userNickName,
             userDescription: body.userDescription,
             userPassword: body.userPassword,
             avatar,
             googleToken: body.googleToken,
         });
+        const data = await this.signInAfterRegister(user, req, res);
         return { status: true, message: 'Register by Google successful', data };
+    }
+
+    // A new account starts signed in: the same session and cookie a login
+    // would give.
+    private async signInAfterRegister(
+        user: Parameters<SessionService['issueSession']>[0],
+        req: Request,
+        res: Response,
+    ) {
+        const tokens = await this.sessions.issueSession(user, req);
+        setRefreshCookie(res, tokens.refreshToken, req);
+        return { accessToken: tokens.accessToken, user };
     }
 
     @Public()
@@ -130,12 +166,8 @@ export class AuthController {
     )
     @Post('password/forgot')
     async forgot(@Body() dto: ForgotPasswordDto) {
-        await this.passwords.request(dto.userEmail);
-        return {
-            status: true,
-            message: 'If the email exists, a code was sent',
-            data: true,
-        };
+        const data = await this.passwords.request(dto.userEmail);
+        return { status: true, message: 'Reset code sent', data };
     }
 
     @Public()
