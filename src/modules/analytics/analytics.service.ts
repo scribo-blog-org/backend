@@ -674,7 +674,7 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
                     }>
                 ).map((post) => ({
                     _id: post._id,
-                    title: postExcerpt(post.content_text),
+                    title: postExcerpt(post.content_text, 300),
                     excerpt: postExcerpt(post.content_text),
                     views_count: Number(post.views_count || 0),
                 })),
