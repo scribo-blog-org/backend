@@ -35,6 +35,7 @@ type UserLean = {
     role: Role;
     avatar?: string;
     is_verified?: boolean;
+    is_email_public?: boolean;
     is_saved_posts_public?: boolean;
     is_last_activity_public?: boolean;
     last_activity_at?: Date;
@@ -102,6 +103,21 @@ export class UsersService implements OnModuleInit {
         return copy;
     }
 
+    /**
+     * A user as another person may see it. `sanitize` keeps a hidden email,
+     * since sign-in, mail and admin code need it; responses that anyone can
+     * get go through here.
+     */
+    private presentTo(user: UserLean | null, viewerId?: string) {
+        const copy = this.sanitize(user, { viewerId });
+        if (!copy) return null;
+        if (copy.is_email_public === false && String(copy._id) !== viewerId) {
+            const { email: _email, ...rest } = copy;
+            return rest;
+        }
+        return copy;
+    }
+
     async getById(
         id: string,
         options?: {
@@ -124,14 +140,13 @@ export class UsersService implements OnModuleInit {
     }
 
     async getByNickName(nickName: string, viewerId?: string) {
-        const user = await this.getByQuery(
-            { nick_name: nickName },
-            { viewerId },
-        );
+        const user = await this.users
+            .findOne({ nick_name: nickName })
+            .lean<UserLean>();
         if (!user) {
             throw new NotFoundException('User not found');
         }
-        return user;
+        return this.presentTo(user, viewerId);
     }
 
     async getUsers(params: {
@@ -164,9 +179,7 @@ export class UsersService implements OnModuleInit {
         }
 
         const users = await this.users.find(query).lean<UserLean[]>();
-        return users.map((user) =>
-            this.sanitize(user, { viewerId: params.viewerId })!,
-        );
+        return users.map((user) => this.presentTo(user, params.viewerId)!);
     }
 
     /**
@@ -413,8 +426,8 @@ export class UsersService implements OnModuleInit {
             .lean<UserLean>();
 
         return {
-            follower: this.sanitize(followerDoc),
-            followed: this.sanitize(followedDoc),
+            follower: this.presentTo(followerDoc, actor.id),
+            followed: this.presentTo(followedDoc, actor.id),
         };
     }
 
@@ -451,8 +464,8 @@ export class UsersService implements OnModuleInit {
             .lean<UserLean>();
 
         return {
-            follower: this.sanitize(followerDoc),
-            followed: this.sanitize(followedDoc),
+            follower: this.presentTo(followerDoc, actor.id),
+            followed: this.presentTo(followedDoc, actor.id),
         };
     }
 
