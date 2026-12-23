@@ -47,6 +47,9 @@ export class SupportRequest {
 
     @Prop({ type: Array, default: [] })
     replies!: Record<string, unknown>[];
+
+    @Prop({ type: Array, default: [] })
+    status_changes!: Record<string, unknown>[];
 }
 
 export type SupportRequestDocument = HydratedDocument<SupportRequest>;
