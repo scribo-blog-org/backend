@@ -16,8 +16,12 @@ import { parsePagination, paginationMeta } from '../../http/pagination';
 import { Post } from '../../database/schemas/post.schema';
 import { PostComment } from '../../database/schemas/post-comment.schema';
 import { Session } from '../../database/schemas/session.schema';
-import { ROLE_VALUES } from '../../authz/roles';
 import { User } from '../../database/schemas/user.schema';
+import {
+    adminUserQuery,
+    ROLE_RANK,
+    type AdminUserFilters,
+} from './users.admin-query';
 import {
     AppLog,
     DIAGNOSTIC_LOG_TYPES,
@@ -165,34 +169,69 @@ export class UsersService implements OnModuleInit {
         );
     }
 
-    async adminList(params: {
-        page?: number;
-        limit?: number;
-        search?: string;
-        sort?: string;
-        order?: string;
-        roles?: string;
-    }) {
+    /**
+     * One page of user ids in the order of a value that is not stored on the
+     * user as is. `null` when the list can be sorted by a plain field.
+     */
+    private async adminSortedIds(
+        sort: string | undefined,
+        query: Record<string, unknown>,
+        direction: 1 | -1,
+        skip: number,
+        limit: number,
+    ): Promise<Types.ObjectId[] | null> {
+        if (sort === 'role' || sort === 'followers') {
+            const rows = await this.users.aggregate<{ _id: Types.ObjectId }>([
+                { $match: query },
+                {
+                    $project: {
+                        value:
+                            sort === 'role'
+                                ? { $indexOfArray: [ROLE_RANK, '$role'] }
+                                : { $size: { $ifNull: ['$followers', []] } },
+                    },
+                },
+                { $sort: { value: direction, _id: direction } },
+                { $skip: skip },
+                { $limit: limit },
+            ]);
+            return rows.map((row) => row._id);
+        }
+
+        if (sort === 'posts') {
+            const [users, counts] = await Promise.all([
+                this.users
+                    .find(query)
+                    .select('_id')
+                    .sort({ _id: direction })
+                    .lean<{ _id: Types.ObjectId }[]>(),
+                this.posts.aggregate<{ _id: Types.ObjectId; n: number }>([
+                    { $group: { _id: '$author', n: { $sum: 1 } } },
+                ]),
+            ]);
+            const posts = new Map(
+                counts.map((row) => [String(row._id), row.n]),
+            );
+            const count = (id: Types.ObjectId) => posts.get(String(id)) ?? 0;
+            return users
+                .map((user) => user._id)
+                .sort((a, b) => (count(a) - count(b)) * direction)
+                .slice(skip, skip + limit);
+        }
+
+        return null;
+    }
+
+    async adminList(
+        params: AdminUserFilters & {
+            page?: number;
+            limit?: number;
+            sort?: string;
+            order?: string;
+        },
+    ) {
         const { page, limit, skip } = parsePagination(params, 20);
-        const query: Record<string, unknown> = {};
-
-        const search = params.search?.trim();
-        if (search) {
-            const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            query.$or = [
-                { nick_name: { $regex: escaped, $options: 'i' } },
-                { email: { $regex: escaped, $options: 'i' } },
-            ];
-        }
-
-        if (params.roles === 'staff') {
-            query.role = { $ne: DEFAULT_ROLE };
-        } else if (params.roles) {
-            const roles = params.roles
-                .split(',')
-                .filter((role) => ROLE_VALUES.includes(role as Role));
-            if (roles.length) query.role = { $in: roles };
-        }
+        const query = adminUserQuery(params);
 
         const sortField =
             params.sort === 'registered'
@@ -205,10 +244,18 @@ export class UsersService implements OnModuleInit {
         const day = 24 * 60 * 60 * 1000;
         const now = Date.now();
 
-        const [items, total, everyone, active24h, active7d, new7d] =
+        const sortedIds = await this.adminSortedIds(
+            params.sort,
+            query,
+            direction,
+            skip,
+            limit,
+        );
+
+        const [found, total, everyone, active24h, active7d, new7d] =
             await Promise.all([
                 this.users
-                    .find(query)
+                    .find(sortedIds ? { _id: { $in: sortedIds } } : query)
                     .select('-password -notifications -saved_posts')
                     .sort({ [sortField]: direction, _id: direction })
                     // Case-insensitive only for names; dates keep the default
@@ -218,7 +265,7 @@ export class UsersService implements OnModuleInit {
                             ? { locale: 'en', strength: 2 }
                             : { locale: 'simple' },
                     )
-                    .skip(skip)
+                    .skip(sortedIds ? 0 : skip)
                     .limit(limit)
                     .lean<UserLean[]>(),
                 this.users.countDocuments(query),
@@ -234,6 +281,10 @@ export class UsersService implements OnModuleInit {
                 }),
             ]);
 
+        const byId = new Map(found.map((user) => [String(user._id), user]));
+        const items = sortedIds
+            ? sortedIds.flatMap((id) => byId.get(String(id)) ?? [])
+            : found;
         const ids = items.map((user) => user._id);
 
         const lastActionRows = await Promise.all(
