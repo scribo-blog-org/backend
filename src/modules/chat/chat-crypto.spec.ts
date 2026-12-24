@@ -14,9 +14,12 @@ describe('ChatCrypto', () => {
         expect(crypto.encrypt('same')).not.toBe(crypto.encrypt('same'));
     });
 
+    it('reads an empty stored text as empty', () => {
+        expect(crypto.decrypt('')).toBe('');
+    });
+
     it('refuses values that are not encrypted', () => {
         expect(() => crypto.decrypt('old message')).toThrow();
-        expect(() => crypto.decrypt('')).toThrow();
     });
 
     it('refuses a value encrypted with a different secret', () => {
