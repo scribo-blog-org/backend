@@ -38,9 +38,17 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const SORT_FIELDS: Record<string, string> = {
+    status: 'status',
+    kind: 'kind',
+    email: 'email',
+    message: 'message',
     created_date: 'created_date',
     updated_date: 'updated_date',
 };
+
+/** Statuses in the order of the work, old names next to the new ones. */
+const STATUS_ORDER = ['new', 'open', 'in_review', 'reviewed', 'answered'];
+const STATUS_RANKS = [0, 0, 1, 2, 2];
 
 type SupportLean = {
     _id: Types.ObjectId;
@@ -422,12 +430,43 @@ export class SupportService {
         const sortField = SORT_FIELDS[query.sort || ''] || 'created_date';
         const sortOrder = query.order === 'asc' ? 1 : -1;
         const total = await this.tickets.countDocuments(filter);
-        const items = await this.tickets
-            .find(filter)
-            .sort({ [sortField]: sortOrder })
-            .skip(skip)
-            .limit(limit)
-            .lean<SupportLean[]>();
+        // _id keeps the pages stable when many requests share a value.
+        const items =
+            sortField === 'status'
+                ? await this.tickets.aggregate<SupportLean>([
+                      { $match: filter },
+                      {
+                          $addFields: {
+                              status_rank: {
+                                  $arrayElemAt: [
+                                      STATUS_RANKS,
+                                      {
+                                          $indexOfArray: [
+                                              STATUS_ORDER,
+                                              '$status',
+                                          ],
+                                      },
+                                  ],
+                              },
+                          },
+                      },
+                      {
+                          $sort: {
+                              status_rank: sortOrder,
+                              created_date: -1,
+                              _id: -1,
+                          },
+                      },
+                      { $skip: skip },
+                      { $limit: limit },
+                  ])
+                : await this.tickets
+                      .find(filter)
+                      .collation({ locale: 'en', strength: 2 })
+                      .sort({ [sortField]: sortOrder, _id: sortOrder })
+                      .skip(skip)
+                      .limit(limit)
+                      .lean<SupportLean[]>();
         return {
             items: items.map((item) => this.toListItem(item)),
             pagination: paginationMeta(page, limit, total),

@@ -101,3 +101,46 @@ describe('SupportService status history', () => {
         expect((await service.getPublic('key')).status_changes).toEqual([]);
     });
 });
+
+describe('SupportService list sorting', () => {
+    const setupList = () => {
+        const { service, tickets } = setup({});
+        const chain: any = {};
+        for (const step of ['collation', 'sort', 'skip', 'limit']) {
+            chain[step] = jest.fn(() => chain);
+        }
+        chain.lean = jest.fn().mockResolvedValue([]);
+        const model = tickets as any;
+        model.find = jest.fn(() => chain);
+        model.aggregate = jest.fn().mockResolvedValue([]);
+        return { service, model, chain };
+    };
+
+    it.each(['kind', 'email', 'message', 'created_date', 'updated_date'])(
+        'sorts by %s with a stable order',
+        async (sort) => {
+            const { service, chain } = setupList();
+            await service.list({ sort, order: 'asc' } as any, staff);
+
+            expect(chain.sort).toHaveBeenCalledWith({ [sort]: 1, _id: 1 });
+        },
+    );
+
+    it('sorts statuses in the order of the work, not by name', async () => {
+        const { service, model } = setupList();
+        await service.list({ sort: 'status', order: 'desc' } as any, staff);
+
+        const pipeline = model.aggregate.mock.calls[0][0];
+        expect(model.find).not.toHaveBeenCalled();
+        expect(pipeline).toContainEqual({
+            $sort: { status_rank: -1, created_date: -1, _id: -1 },
+        });
+    });
+
+    it('falls back to the date for an unknown field', async () => {
+        const { service, chain } = setupList();
+        await service.list({ sort: 'access_key', order: 'asc' } as any, staff);
+
+        expect(chain.sort).toHaveBeenCalledWith({ created_date: 1, _id: 1 });
+    });
+});
