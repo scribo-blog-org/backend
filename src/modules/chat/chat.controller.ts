@@ -139,6 +139,15 @@ export class ChatController {
         return { status: true, message: 'Conversation fetched', data };
     }
 
+    @Get('conversations/:id/export')
+    async exportConversation(
+        @Param('id') id: string,
+        @CurrentUser() actor: Actor,
+    ) {
+        const data = await this.chat.exportConversation(id, actor);
+        return { status: true, message: 'Conversation exported', data };
+    }
+
     @Delete('conversations/:id')
     async deleteConversation(
         @Param('id') id: string,

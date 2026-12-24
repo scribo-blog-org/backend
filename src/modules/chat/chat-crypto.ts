@@ -56,6 +56,8 @@ export class ChatCrypto {
     }
 
     decrypt(value: string): string {
+        // Old messages without text were stored as they are.
+        if (value === '') return '';
         if (!value.startsWith(PREFIX)) {
             throw new Error('Stored chat text is not encrypted');
         }

@@ -38,9 +38,17 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const SORT_FIELDS: Record<string, string> = {
+    status: 'status',
+    kind: 'kind',
+    email: 'email',
+    message: 'message',
     created_date: 'created_date',
     updated_date: 'updated_date',
 };
+
+/** Statuses in the order of the work, old names next to the new ones. */
+const STATUS_ORDER = ['new', 'open', 'in_review', 'reviewed', 'answered'];
+const STATUS_RANKS = [0, 0, 1, 2, 2];
 
 type SupportLean = {
     _id: Types.ObjectId;
@@ -58,6 +66,12 @@ type SupportLean = {
         text: string;
         created_date: Date;
         author_type?: string;
+        admin?: Types.ObjectId | null;
+    }[];
+    status_changes?: {
+        from: string;
+        to: string;
+        created_date: Date;
         admin?: Types.ObjectId | null;
     }[];
 };
@@ -151,9 +165,10 @@ export class SupportService {
     private async toDetail(item: SupportLean) {
         const adminIds = [
             ...new Set(
-                (item.replies || [])
-                    .map((reply) => reply.admin)
-                    .filter(Boolean),
+                [...(item.replies || []), ...(item.status_changes || [])]
+                    .map((entry) => entry.admin)
+                    .filter(Boolean)
+                    .map(String),
             ),
         ];
         const [requester] = item.user
@@ -164,8 +179,20 @@ export class SupportService {
             admins.map((admin) => [String(admin._id), admin]),
         );
 
+        const staffMember = (id?: Types.ObjectId | null) => {
+            const admin = adminsById.get(String(id));
+            return admin
+                ? {
+                      _id: admin._id,
+                      nick_name: admin.nick_name,
+                      avatar: admin.avatar,
+                      is_verified: admin.is_verified,
+                      is_last_activity_public: admin.is_last_activity_public,
+                  }
+                : null;
+        };
+
         const replies = (item.replies || []).map((reply) => {
-            const admin = adminsById.get(String(reply.admin)) || null;
             const author_type =
                 reply.author_type || (reply.admin ? 'staff' : 'requester');
             return {
@@ -174,15 +201,7 @@ export class SupportService {
                 created_date: reply.created_date,
                 author_type,
                 admin:
-                    author_type === 'staff' && admin
-                        ? {
-                              _id: admin._id,
-                              nick_name: admin.nick_name,
-                              avatar: admin.avatar,
-                              is_last_activity_public:
-                                  admin.is_last_activity_public,
-                          }
-                        : null,
+                    author_type === 'staff' ? staffMember(reply.admin) : null,
             };
         });
 
@@ -209,6 +228,12 @@ export class SupportService {
             can_reply: false,
             is_owner: false,
             replies,
+            status_changes: (item.status_changes || []).map((change) => ({
+                from: change.from,
+                to: change.to,
+                created_date: change.created_date,
+                admin: staffMember(change.admin),
+            })),
             status: this.normalizeStatus(item.status),
         };
     }
@@ -230,7 +255,7 @@ export class SupportService {
             can_reply: !closed && (staff || (owner && !anonymous)),
             ...(staff || owner
                 ? { status: this.normalizeStatus(item.status) }
-                : { status: undefined }),
+                : { status: undefined, status_changes: [] }),
             requester: staff || owner ? detail.requester : null,
             email: staff ? item.email : undefined,
         };
@@ -405,12 +430,43 @@ export class SupportService {
         const sortField = SORT_FIELDS[query.sort || ''] || 'created_date';
         const sortOrder = query.order === 'asc' ? 1 : -1;
         const total = await this.tickets.countDocuments(filter);
-        const items = await this.tickets
-            .find(filter)
-            .sort({ [sortField]: sortOrder })
-            .skip(skip)
-            .limit(limit)
-            .lean<SupportLean[]>();
+        // _id keeps the pages stable when many requests share a value.
+        const items =
+            sortField === 'status'
+                ? await this.tickets.aggregate<SupportLean>([
+                      { $match: filter },
+                      {
+                          $addFields: {
+                              status_rank: {
+                                  $arrayElemAt: [
+                                      STATUS_RANKS,
+                                      {
+                                          $indexOfArray: [
+                                              STATUS_ORDER,
+                                              '$status',
+                                          ],
+                                      },
+                                  ],
+                              },
+                          },
+                      },
+                      {
+                          $sort: {
+                              status_rank: sortOrder,
+                              created_date: -1,
+                              _id: -1,
+                          },
+                      },
+                      { $skip: skip },
+                      { $limit: limit },
+                  ])
+                : await this.tickets
+                      .find(filter)
+                      .collation({ locale: 'en', strength: 2 })
+                      .sort({ [sortField]: sortOrder, _id: sortOrder })
+                      .skip(skip)
+                      .limit(limit)
+                      .lean<SupportLean[]>();
         return {
             items: items.map((item) => this.toListItem(item)),
             pagination: paginationMeta(page, limit, total),
@@ -617,10 +673,21 @@ export class SupportService {
                 actor,
             );
         }
+        const changedAt = new Date();
         const updated = await this.tickets
             .findByIdAndUpdate(
                 id,
-                { $set: { status: nextStatus, updated_date: new Date() } },
+                {
+                    $set: { status: nextStatus, updated_date: changedAt },
+                    $push: {
+                        status_changes: {
+                            from: this.normalizeStatus(existing.status),
+                            to: nextStatus,
+                            admin: actor.id,
+                            created_date: changedAt,
+                        },
+                    },
+                },
                 { returnDocument: 'after' },
             )
             .lean<SupportLean>();
