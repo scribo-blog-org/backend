@@ -60,6 +60,12 @@ type SupportLean = {
         author_type?: string;
         admin?: Types.ObjectId | null;
     }[];
+    status_changes?: {
+        from: string;
+        to: string;
+        created_date: Date;
+        admin?: Types.ObjectId | null;
+    }[];
 };
 
 @Injectable()
@@ -151,9 +157,10 @@ export class SupportService {
     private async toDetail(item: SupportLean) {
         const adminIds = [
             ...new Set(
-                (item.replies || [])
-                    .map((reply) => reply.admin)
-                    .filter(Boolean),
+                [...(item.replies || []), ...(item.status_changes || [])]
+                    .map((entry) => entry.admin)
+                    .filter(Boolean)
+                    .map(String),
             ),
         ];
         const [requester] = item.user
@@ -164,8 +171,20 @@ export class SupportService {
             admins.map((admin) => [String(admin._id), admin]),
         );
 
+        const staffMember = (id?: Types.ObjectId | null) => {
+            const admin = adminsById.get(String(id));
+            return admin
+                ? {
+                      _id: admin._id,
+                      nick_name: admin.nick_name,
+                      avatar: admin.avatar,
+                      is_verified: admin.is_verified,
+                      is_last_activity_public: admin.is_last_activity_public,
+                  }
+                : null;
+        };
+
         const replies = (item.replies || []).map((reply) => {
-            const admin = adminsById.get(String(reply.admin)) || null;
             const author_type =
                 reply.author_type || (reply.admin ? 'staff' : 'requester');
             return {
@@ -174,15 +193,7 @@ export class SupportService {
                 created_date: reply.created_date,
                 author_type,
                 admin:
-                    author_type === 'staff' && admin
-                        ? {
-                              _id: admin._id,
-                              nick_name: admin.nick_name,
-                              avatar: admin.avatar,
-                              is_last_activity_public:
-                                  admin.is_last_activity_public,
-                          }
-                        : null,
+                    author_type === 'staff' ? staffMember(reply.admin) : null,
             };
         });
 
@@ -209,6 +220,12 @@ export class SupportService {
             can_reply: false,
             is_owner: false,
             replies,
+            status_changes: (item.status_changes || []).map((change) => ({
+                from: change.from,
+                to: change.to,
+                created_date: change.created_date,
+                admin: staffMember(change.admin),
+            })),
             status: this.normalizeStatus(item.status),
         };
     }
@@ -230,7 +247,7 @@ export class SupportService {
             can_reply: !closed && (staff || (owner && !anonymous)),
             ...(staff || owner
                 ? { status: this.normalizeStatus(item.status) }
-                : { status: undefined }),
+                : { status: undefined, status_changes: [] }),
             requester: staff || owner ? detail.requester : null,
             email: staff ? item.email : undefined,
         };
@@ -617,10 +634,21 @@ export class SupportService {
                 actor,
             );
         }
+        const changedAt = new Date();
         const updated = await this.tickets
             .findByIdAndUpdate(
                 id,
-                { $set: { status: nextStatus, updated_date: new Date() } },
+                {
+                    $set: { status: nextStatus, updated_date: changedAt },
+                    $push: {
+                        status_changes: {
+                            from: this.normalizeStatus(existing.status),
+                            to: nextStatus,
+                            admin: actor.id,
+                            created_date: changedAt,
+                        },
+                    },
+                },
                 { returnDocument: 'after' },
             )
             .lean<SupportLean>();

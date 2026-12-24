@@ -9,11 +9,11 @@ import { SearchQueryLog } from '../../database/schemas/search-query.schema';
 import { RecentSearch } from '../../database/schemas/recent-search.schema';
 import { legacyMedia, type MediaItem } from '../posts/media';
 import { postExcerpt } from '../posts/post-html';
+import { snippetFromMatch, stripHtml } from './snippet';
 
 const RESULT_LIMIT = 8;
 const CANDIDATE_LIMIT = 40;
 const MIN_QUERY = 2;
-const SNIPPET = 140;
 const SEARCH_DEDUPE_MS = 8000;
 const RECENT_LIMIT = 10;
 const POPULAR_TAGS_LIMIT = 8;
@@ -25,14 +25,6 @@ function escapeRegex(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function stripHtml(html: string) {
-    return html
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&[a-zA-Z0-9#]+;/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
 function normalizeQuery(raw: string) {
     return raw.trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -42,23 +34,6 @@ function containsNeedle(text: string, needle: string) {
         return false;
     }
     return stripHtml(text).toLowerCase().includes(needle);
-}
-
-function snippetAround(text: string, needle: string) {
-    const plain = stripHtml(text);
-    if (!plain) {
-        return '';
-    }
-    const at = plain.toLowerCase().indexOf(needle);
-    if (at < 0) {
-        return plain.length > SNIPPET
-            ? `${plain.slice(0, SNIPPET).trim()}…`
-            : plain;
-    }
-    const start = Math.max(0, at - 32);
-    const end = Math.min(plain.length, at + needle.length + SNIPPET - 32);
-    const slice = plain.slice(start, end).trim();
-    return `${start > 0 ? '…' : ''}${slice}${end < plain.length ? '…' : ''}`;
 }
 
 function fieldRegex(needle: string) {
@@ -440,7 +415,7 @@ export class SearchService {
                 excerpt: postExcerpt(post.content_text),
                 media: legacyMedia(post),
                 created_date: post.created_date,
-                snippet: snippetAround(
+                snippet: snippetFromMatch(
                     containsNeedle(String(post.content_text || ''), needle)
                         ? String(post.content_text || '')
                         : postExcerpt(post.content_text),

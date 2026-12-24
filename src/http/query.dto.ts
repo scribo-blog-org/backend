@@ -11,6 +11,11 @@ import {
     MaxLength,
     Min,
 } from 'class-validator';
+import {
+    ADMIN_USER_ACTIVITY,
+    ADMIN_USER_REGISTERED,
+    ADMIN_USER_SORTS,
+} from '../modules/users/users.admin-query';
 
 function joinRepeatableQuery({
     value,
@@ -121,7 +126,7 @@ export class AdminListUsersQueryDto extends PaginationQueryDto {
     @ApiPropertyOptional()
     @IsOptional()
     @IsString()
-    @IsIn(['activity', 'registered', 'name'])
+    @IsIn(ADMIN_USER_SORTS)
     sort?: string;
 
     @ApiPropertyOptional({ description: 'Defaults to desc (asc for name)' })
@@ -136,6 +141,28 @@ export class AdminListUsersQueryDto extends PaginationQueryDto {
     @IsString()
     @MaxLength(100)
     roles?: string;
+
+    @ApiPropertyOptional({ enum: ['true', 'false'] })
+    @IsOptional()
+    @IsIn(['true', 'false'])
+    verified?: string;
+
+    @ApiPropertyOptional({
+        enum: ADMIN_USER_ACTIVITY,
+        description:
+            'Active in the last N days, or "idle" for no activity in 30 days',
+    })
+    @IsOptional()
+    @IsIn(ADMIN_USER_ACTIVITY)
+    active?: string;
+
+    @ApiPropertyOptional({
+        enum: ADMIN_USER_REGISTERED,
+        description: 'Registered in the last N days',
+    })
+    @IsOptional()
+    @IsIn(ADMIN_USER_REGISTERED)
+    registered?: string;
 }
 
 export class ListRuntimeLogsQueryDto {
