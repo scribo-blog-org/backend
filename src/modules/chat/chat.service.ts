@@ -28,6 +28,7 @@ import { SocketService } from '../../socket/socket.service';
 import { PushService } from '../push/push.service';
 import { UsersService } from '../users/users.service';
 import { ChatCrypto } from './chat-crypto';
+import { buildChatExport, exportUserIds } from './chat-export';
 import { chatStartedEmailTemplate } from './chat-started-email';
 
 const MAX_GROUP_MEMBERS = 50;
@@ -152,6 +153,18 @@ export class ChatService {
 
     private messageDate(message: MessageLean) {
         return message.createdAt || message.created_at || new Date(0);
+    }
+
+    private createdAt(conversation: ConversationLean) {
+        return conversation.createdAt || conversation._id.getTimestamp();
+    }
+
+    private countMessages(conversationId: Types.ObjectId) {
+        return this.messages.countDocuments({
+            conversation_id: conversationId,
+            system_event: null,
+            deleted_at: null,
+        });
     }
 
     private async getConversationForActor(id: string, actor: Actor) {
@@ -559,9 +572,15 @@ export class ChatService {
         conversation: ConversationLean,
         actor: Actor,
     ) {
+        const stats = {
+            created_at: this.createdAt(conversation),
+            messages_count: await this.countMessages(conversation._id),
+        };
+
         if (!this.isGroup(conversation)) {
             const otherId = this.otherParticipantId(conversation, actor.id);
             return {
+                ...stats,
                 _id: String(conversation._id),
                 kind: 'direct' as const,
                 participant: await this.serializeParticipant(otherId, actor.id),
@@ -570,6 +589,7 @@ export class ChatService {
         }
 
         return {
+            ...stats,
             _id: String(conversation._id),
             kind: 'group' as const,
             title: conversation.title || '',
@@ -1301,6 +1321,73 @@ export class ChatService {
     async getConversation(id: string, actor: Actor) {
         const conversation = await this.getConversationForActor(id, actor);
         return this.serializeDetail(conversation, actor);
+    }
+
+    async exportConversation(id: string, actor: Actor) {
+        const conversation = await this.getConversationForActor(id, actor);
+        const group = this.isGroup(conversation);
+        const rows = await this.messages
+            .find({ conversation_id: conversation._id, deleted_at: null })
+            .sort({ _id: 1 })
+            .lean<MessageLean[]>();
+        const messages = rows.map((row) => ({
+            _id: row._id,
+            sender_id: row.sender_id as Types.ObjectId,
+            text: this.crypto.decrypt(row.text),
+            reply_to: row.reply_to,
+            system_event: row.system_event,
+            edited_at: row.edited_at,
+            reactions: row.reactions,
+            created_at: this.messageDate(row),
+        }));
+
+        const participantIds = this.participantIds(conversation);
+        const users = await this.users
+            .find({
+                _id: {
+                    $in: exportUserIds(participantIds, messages).map((userId) =>
+                        this.assertObjectId(userId),
+                    ),
+                },
+            })
+            .select('_id nick_name')
+            .lean<UserLean[]>();
+
+        const nicknames = new Map(
+            users.map((user) => [String(user._id), user.nick_name]),
+        );
+        const otherId = participantIds.find((userId) => userId !== actor.id);
+
+        const file = buildChatExport({
+            chat: {
+                id: String(conversation._id),
+                kind: group ? 'group' : 'direct',
+                title: group ? conversation.title || null : null,
+                description: group ? conversation.description || null : null,
+                created_at: this.createdAt(conversation),
+            },
+            exportedBy: actor.id,
+            exportedAt: new Date(),
+            participants: participantIds.map((userId) => ({
+                id: userId,
+                role: this.roleOf(conversation, userId) || 'member',
+            })),
+            nicknames,
+            messages,
+        });
+
+        await this.logger.action('export_conversation', actor, {
+            conversation: String(conversation._id),
+            count: file.chat.messages_count,
+            ...(group
+                ? { group, title: conversation.title ?? null }
+                : {
+                      target_user: otherId,
+                      target_nick: nicknames.get(otherId ?? '') ?? null,
+                  }),
+        });
+
+        return file;
     }
 
     async listMessages(

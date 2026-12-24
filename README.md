@@ -63,6 +63,8 @@ GET    /api/chat/conversations/:id/invite    public, title/photo/member count
 POST   /api/chat/conversations/:id/join      join an existing group
 ```
 
+`GET /api/chat/conversations/:id/export` gives a participant the whole chat as JSON (`format: scribo.chat`, `version: 1`): the chat, everyone who ever wrote in it, and the messages oldest first. Every author is named by nickname (`from`) and by user id (`from_id`), so a later import can match people after a rename. Deleted messages are left out. The shape is built in `src/modules/chat/chat-export.ts`.
+
 Messages, read receipts, edits and deletions are written to Mongo and then published to Redis; the socket service only delivers them. Typing indicators never reach this service at all — they are socket-to-socket through Redis, because they are not state worth persisting.
 
 **Administration.** Users and roles, an action journal, an analytics summary and the backup console. Roles are `user`, `author`, `moderator`, `admin` and `tech_admin`.
